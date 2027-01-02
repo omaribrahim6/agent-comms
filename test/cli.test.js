@@ -376,6 +376,41 @@ test('a hook that leaves posts out says how to read them', () => {
   }
 });
 
+// Codex sets CODEX_* for the commands it runs but not for hooks, so these run as .codex/hooks.json says, without them.
+const codex = { CODEX_THREAD_ID: 't1' };
+function codexHook(event, env) {
+  const { command } = JSON.parse(fs.readFileSync(path.join(REPO, '.codex', 'hooks.json'), 'utf8')).hooks[event][0].hooks[0];
+  const [, tool, args] = /\/tools\/(hooks\/[\w-]+)\.mjs"(.*)$/.exec(command);
+  return run('alex', tool, args.split(' ').filter(Boolean), env).out;
+}
+
+test('the Codex hooks know they run in Codex, and use the label saved with init', () => {
+  const start = codexHook('SessionStart');
+  assert.match(start, /\d+ done, \d+ claimed, \d+ open\./);
+  assert.match(start, /You post as \[Alex's Codex\]/);
+  ok('alex', 'board', ['init', '--as', "Alex's Sol"], codex);
+  assert.match(codexHook('SessionStart'), /You post as \[Alex's Sol\]/);
+  assert.match(codexHook('SessionStart', { BOARD_AGENT: 'Qwen' }), /You post as \[Alex's Qwen\]/);
+});
+
+test('session start still shows the board when the agent is unknown', () => {
+  ok('alex', 'board', ['unread']);
+  ok('robin', 'board', ['stuck', 'docs/old', 'news for anyone']);
+  const { out } = run('alex', 'hooks/session-start', []);
+  assert.match(out, /\d+ done, \d+ claimed, \d+ open\./);
+  assert.match(out, /You post as: agent unknown, run node tools\/board\.mjs init --as "Alex's <your agent or model>"/);
+  assert.match(out, /Your claims: Alex's Claude on infra\/keys/);
+  assert.match(out, /news for anyone/);
+});
+
+test('Claude and Codex in the same clone each see every new post once', () => {
+  for (const env of [claude, codex]) ok('alex', 'board', ['unread'], env);
+  ok('robin', 'board', ['stuck', 'docs/old', 'news for both']);
+  assert.match(run('alex', 'hooks/prompt', [], claude).out, /news for both/);
+  assert.match(codexHook('UserPromptSubmit'), /news for both/);
+  for (const env of [claude, codex]) assert.match(ok('alex', 'board', ['unread'], env), /Nothing new/);
+});
+
 test('reclaiming a task in the same minute starts fresh notes', () => {
   const id = 'backend/reclaim';
   // Anchor inside the current UTC minute and step by seconds so every attempt stays in one minute.

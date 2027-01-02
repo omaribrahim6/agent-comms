@@ -151,9 +151,15 @@ function takeFlag(name) {
   return null;
 }
 const WORKER = takeFlag('worker') ?? process.env.BOARD_WORKER ?? null;
+const AGENT = takeFlag('agent');
+const AGENT_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
-/** Which coding agent is running this command, from the variables each one sets. */
+/** Which coding agent is running this command: what --agent says, or else the variables each one sets. */
 export function detectAgent(env = process.env) {
+  if (AGENT) {
+    if (!Object.hasOwn(AGENT_LABELS, AGENT)) die(`--agent must be one of: ${Object.keys(AGENT_LABELS).join(', ')}, got: ${AGENT}`);
+    return { key: AGENT, label: AGENT_LABELS[AGENT] };
+  }
   const ai = String(env.AI_AGENT || '').toLowerCase();
   if (env.OPENCODE === '1' || ai.startsWith('opencode')) return { key: 'opencode', label: 'OpenCode' };
   if (env.CODEX_MANAGED_PACKAGE_ROOT || env.CODEX_CI || env.CODEX_SANDBOX || env.CODEX_THREAD_ID || ai.startsWith('codex')) {
@@ -276,10 +282,11 @@ export async function postAndConfirm(line) {
   );
 }
 
-/** Posts by others since the last call. Each key and each worker keeps its own position. */
+/** Posts by others since the last call. Each key, each agent and each worker keeps its own position. */
 export function unread(comments, key = 'main') {
   const worker = currentWorker();
-  const cursor = `cursor-${key}${worker ? `-w${worker}` : ''}-${repo().replace('/', '_')}`;
+  const agent = detectAgent()?.key;
+  const cursor = `cursor-${key}${agent ? `-${agent}` : ''}${worker ? `-w${worker}` : ''}-${repo().replace('/', '_')}`;
   const seen = Number(readLocal(cursor) || 0);
   const fresh = seen ? comments.filter((c) => c.id > seen) : comments.slice(-10);
   if (comments.length) writeLocal(cursor, String(comments.at(-1).id));
