@@ -41,7 +41,7 @@ and make sure nothing learned is lost. They apply to every agent, whatever model
    - Waiting on a person: `node tools/board.mjs stuck <group/id> "<what you need>"`. You keep the
      task, and the clock keeps running.
 
-A claim goes stale after 45 minutes (by default) without a claim or `continue`, and then anyone may
+A claim goes stale after 45 minutes (by default) without a `continue`, and then anyone may
 take it. Posting findings or STUCK does not renew it.
 
 If a task marked done turns out not to be, run `node tools/board.mjs reverse <group/id> "<why>"`.

@@ -67,7 +67,7 @@ Look around
 
 Add --worker N to every command when you are a numbered subagent.
 groups: ${groups.join(' ')}
-Check in every ${timers.checkpointMinutes} min. A claim with no claim or continue for ${timers.staleMinutes} min can be taken over.`;
+Check in every ${timers.checkpointMinutes} min. A claim with no continue for ${timers.staleMinutes} min can be taken over.`;
 };
 
 const pad = (value, width) => String(value).padEnd(width).slice(0, width);
@@ -226,8 +226,10 @@ const commands = {
     if (task?.state === 'done') die(`${id} is already done by ${task.doneByName}. If it isn't really done, use reverse.`);
     if (task?.holder && !task.stale) {
       if (lower(task.holder) === lower(login) && task.holderAs === as) {
-        console.log(`You already hold ${id} (${task.claimMinutes} min). To renew it, use continue.`);
-        return;
+        die(
+          `${id} is already claimed as ${as} (${task.claimMinutes} min). If you claimed it, go on, and use continue to renew it. ` +
+            'If not, another session with your name is on it: pick another task.',
+        );
       }
       die(`${id} is held by ${task.holderAs} (${task.claimMinutes} min; can be taken over after ${timers.staleMinutes} min without a check-in).`);
     }
