@@ -353,15 +353,28 @@ test('an edit to a published finding is pushed, and not announced or credited ag
 
   assert.equal(announced().length, 1);
   assert.equal(credit(), before);
-
-  // Another worker's broken in-progress finding edit must not block or get committed by this check-in.
-  const worker2File = /intel\/note\/cache--alex-\w+\.md/.exec(lines().find((l) => l.includes('note:cache')))[0];
-  const worker2Full = path.join(dir, 'alex', worker2File);
-  const worker2Original = fs.readFileSync(worker2Full, 'utf8');
-  fs.writeFileSync(worker2Full, worker2Original.replace('status: untested', 'status: broken'));
   ok('alex', 'board', ['release', 'infra/edit'], claude);
-  assert.match(git(dir, '--git-dir=remote.git', 'show', `main:${worker2File}`), /^status: untested$/m);
-  fs.writeFileSync(worker2Full, worker2Original);
+});
+
+test("a check-in neither blocks on nor pushes another worker's edits", () => {
+  const task = 'infra/shared';
+  const worker = ['--worker', '2'];
+  ok('alex', 'intel', ['add', 'note', 'shared', '--task', task, '--summary', 'x', ...worker], claude);
+  const file = /intel\/note\/.*$/.exec(lines().at(-1))[0];
+  const full = path.join(dir, 'alex', file);
+  const original = fs.readFileSync(full, 'utf8');
+  const pushed = () => git(dir, '--git-dir=remote.git', 'show', `main:${file}`);
+  ok('alex', 'board', ['claim', task], claude);
+  fillNotes('alex', task, 'none', claude);
+  for (const edit of ['', original.replace('status: untested', 'status: broken'), original.replace('status: untested', 'status: verified')]) {
+    fs.writeFileSync(full, edit);
+    ok('alex', 'board', ['continue', task], claude);
+    assert.equal(fs.readFileSync(full, 'utf8'), edit);
+    assert.match(pushed(), /^status: untested$/m);
+  }
+  ok('alex', 'board', ['continue', task, ...worker], claude);
+  assert.match(pushed(), /^status: verified$/m);
+  ok('alex', 'board', ['release', task, ...worker], claude);
 });
 
 test('secrets are never posted, committed or echoed', () => {

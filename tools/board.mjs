@@ -35,7 +35,7 @@ import {
   unread,
   writeLocal,
 } from './lib/common.mjs';
-import { PLACEHOLDER, editedIntel, foundLine, unpublishedIntel } from './lib/intel.mjs';
+import { PLACEHOLDER, checkpointIntel, foundLine } from './lib/intel.mjs';
 
 const help = () => {
   const { groups, timers } = config();
@@ -171,8 +171,7 @@ async function checkpoint(status, args) {
   if (values['built-on'].length) notes = notes.replace(/^built-on: .*$/m, () => `built-on: ${values['built-on'].join(', ')}`);
   fs.writeFileSync(file, notes);
 
-  const findings = unpublishedIntel(state, login);
-  const updates = editedIntel(login).filter((it) => !findings.some((found) => found.path === it.path));
+  const { findings, updates } = checkpointIntel(state, login);
   const paths = [rel(file), ...[...findings, ...updates].map((it) => it.path)];
   if (fs.existsSync(path.join(ROOT, 'kit'))) paths.push('kit');
   const sha = await commitAndPush(paths, `notes(${id}): ${label}`);
