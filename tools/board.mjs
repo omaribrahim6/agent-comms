@@ -56,7 +56,7 @@ Work on a task
   notes <group/id>            print your notes file, creating it if needed
 
   --built-on <notes path or link>   with done: credit the person whose notes you used
-  --notes <file>                    use a notes file other than your latest one
+  --notes <file>                    use one of your notes files other than the latest
 
 Look around
   status [--open] [--mine] [--group <group>] [--json]
@@ -79,8 +79,21 @@ function needTask(id) {
   return id;
 }
 
-/** Everything after the task id, as one field of a board line. */
+/** The task id for a command that takes nothing else. */
+function onlyTask(args) {
+  const { positionals } = parseArgs({ args, allowPositionals: true });
+  if (positionals.length > 1) die(`this takes one task, got also: ${positionals.slice(1).join(' ')}`);
+  return needTask(positionals[0]);
+}
+
+function needGroup(id) {
+  const { groups } = config();
+  if (!groups.includes(groupOf(id))) die(`"${groupOf(id)}" is not a group. Use one of: ${groups.join(', ')}`);
+}
+
+/** Everything after the task id, as one field of a board line. Other words with a hyphen are part of the text. */
 function needText(words, usage) {
+  if (words.includes('--help') || words.includes('-h')) die(`usage: ${usage}`);
   const text = words.join(' ').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
   if (!text) die(`usage: ${usage}`);
   return text;
@@ -133,12 +146,14 @@ async function checkpoint(status, args) {
   const task = findTask(state, id);
   const holds = lower(task?.holder) === lower(login);
   if (status !== 'DONE' && !holds) die(`you don't hold ${id}. Claim it first.`);
+  if (!task) needGroup(id);
   if (task?.state === 'done') die(`${id} is already done by ${task.doneByName}.`);
   if (task?.holder && !holds && !task.stale) die(`${id} is held by ${task.holderAs}. Only the holder can finish it.`);
 
   const file = values.notes ? path.resolve(values.notes) : latestNotes(id, login);
-  if (!file || !fs.existsSync(file)) die(`no notes file. Run: node tools/board.mjs notes ${id}`);
+  if (!file || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) die(`no notes file. Run: node tools/board.mjs notes ${id}`);
   if (path.dirname(file) !== notesDir(id)) die(`notes for ${id} must be in ${rel(notesDir(id))}/`);
+  if (lower(notesAuthor(file)) !== lower(login)) die(`${rel(file)} is not one of your notes files. Their names end in -${login}.md.`);
   let notes = fs.readFileSync(file, 'utf8');
   if (notes.includes(PLACEHOLDER)) die(`${rel(file)} still has "${PLACEHOLDER}" placeholders. Fill in every section (write "none" if empty).`);
   const label = { CONTINUING: 'continuing', OPEN: 'open', DONE: 'done' }[status];
@@ -149,7 +164,7 @@ async function checkpoint(status, args) {
   fs.writeFileSync(file, notes);
 
   const findings = unpublishedIntel(state, login);
-  const paths = [rel(notesDir(id)), ...findings.map((it) => it.path)];
+  const paths = [rel(file), ...findings.map((it) => it.path)];
   if (fs.existsSync(path.join(ROOT, 'kit'))) paths.push('kit');
   const sha = await commitAndPush(paths, `notes(${id}): ${label}`);
 
@@ -193,9 +208,9 @@ const commands = {
   },
 
   async claim(args) {
-    const id = needTask(args[0]);
-    const { groups, timers } = config();
-    if (!groups.includes(groupOf(id))) die(`"${groupOf(id)}" is not a group. Use one of: ${groups.join(', ')}`);
+    const id = onlyTask(args);
+    needGroup(id);
+    const { timers } = config();
     const login = me();
     const as = postAs();
     const task = findTask(loadState(), id);
@@ -223,6 +238,7 @@ const commands = {
   async stuck(args) {
     const id = needTask(args[0]);
     const text = needText(args.slice(1), 'stuck <group/id> "<what you need>"');
+    if (lower(findTask(loadState(), id)?.holder) !== lower(me())) die(`you don't hold ${id}. Claim it first.`);
     const { event } = await postAndConfirm(`[${postAs()}] ${id} | STUCK | ${text}`);
     if (!event.accepted) die(`STUCK didn't count: ${event.refused}. Claim ${id} first.`);
     console.log(`Posted STUCK for ${id}. You still hold it: keep checking in, or release it.`);
@@ -238,8 +254,13 @@ const commands = {
   },
 
   notes(args) {
-    const id = needTask(args[0]);
-    console.log(rel(latestNotes(id, me()) ?? createNotes(id, me())));
+    const id = onlyTask(args);
+    let file = latestNotes(id, me());
+    if (!file) {
+      needGroup(id);
+      file = createNotes(id, me());
+    }
+    console.log(rel(file));
   },
 
   read(args) {
@@ -262,6 +283,8 @@ const commands = {
     const login = lower(me());
     const ms = Number(values.timeout) * 1000;
     if (!values.timeout.trim() || !Number.isFinite(ms) || ms < 0) die(`--timeout is a number of seconds, got: ${values.timeout || 'nothing'}`);
+    const as = currentWorker() ? postAs() : null; // a subagent waits for news about its own claims
+    const isMine = (holder, holderAs) => lower(holder) === login && (!as || holderAs === as);
     const deadline = ms ? Date.now() + ms : Infinity;
     const mentionsMe = new RegExp(`(^|[^\\w-])@(${login}|all)(?![\\w-])`, 'i');
     for (;;) {
@@ -269,8 +292,8 @@ const commands = {
       try {
         const comments = fetchComments();
         const { tasks, events } = stateFrom(comments);
-        const mine = tasks.filter((t) => lower(t.holder) === login);
-        const onMine = new Set(events.filter((e) => lower(e.heldBy) === login).map((e) => e.id)); // also the one that took it over
+        const mine = tasks.filter((t) => isMine(t.holder, t.holderAs));
+        const onMine = new Set(events.filter((e) => isMine(e.heldBy, e.heldByAs)).map((e) => e.id)); // also the one that took it over
         hits = unread(comments, 'wait').filter((c) => {
           const line = parseLine(c.body);
           const aboutMyTask = onMine.has(c.id) || mine.some((t) => t.id === line?.task);

@@ -150,7 +150,7 @@ function takeFlag(name) {
   }
   return null;
 }
-const WORKER = takeFlag('worker') ?? process.env.BOARD_WORKER ?? null;
+const WORKER = takeFlag('worker') ?? (process.env.BOARD_WORKER || null);
 
 /** Which coding agent is running this command, from the variables each one sets. */
 export function detectAgent(env = process.env) {
@@ -176,8 +176,8 @@ export function agentLabel() {
 }
 
 export function currentWorker() {
-  if (!WORKER) return null;
-  if (!/^[1-9]\d{0,2}$/.test(WORKER)) die(`--worker must be a number from 1 to 999, got: ${WORKER}`);
+  if (WORKER === null) return null;
+  if (!/^[1-9]\d{0,2}$/.test(WORKER)) die(`--worker must be a number from 1 to 999, got: ${WORKER || 'nothing'}`);
   return WORKER;
 }
 
@@ -314,9 +314,13 @@ export const UNTRUSTED_HEADER =
 
 /** The first secret-looking match as { pattern, line }, or null. Never returns the secret itself. */
 export function findSecret(text, patterns = config().secretPatterns) {
-  for (const pattern of patterns) {
-    const m = new RegExp(pattern).exec(text);
-    if (m) return { pattern, line: text.slice(0, m.index).split('\n').length };
+  // UTF-16, which PowerShell writes by default, has a NUL next to every ASCII character.
+  const copies = text.includes('\0') ? [text, text.replaceAll('\0', '')] : [text];
+  for (const copy of copies) {
+    for (const pattern of patterns) {
+      const m = new RegExp(pattern).exec(copy);
+      if (m) return { pattern, line: copy.slice(0, m.index).split('\n').length };
+    }
   }
   return null;
 }

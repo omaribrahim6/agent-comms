@@ -186,7 +186,7 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
     const who = person(c.login, p.as);
     const url = firstUrl(p.fields);
     const task = getTask(p.task);
-    const heldBy = task.holder;
+    const { holder: heldBy, holderAs: heldByAs } = task;
     const refused = rules[p.status](task, { login: c.login, who, at, as: p.as, url, fields: p.fields }) ?? null;
     const intel = p.status === 'FOUND' ? p.fields.find((f) => INTEL_ID.test(f)) ?? null : null;
     events.push({
@@ -196,6 +196,7 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
       as: p.as,
       task: p.task,
       heldBy, // the holder's login just before this post
+      heldByAs, // and the prefix it was held under
       status: p.status,
       accepted: !refused,
       refused,

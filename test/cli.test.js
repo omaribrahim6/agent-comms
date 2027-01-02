@@ -333,6 +333,100 @@ test('a secret in a commit made by hand is not pushed, also after a later commit
   assert.equal(git(clone, 'log', 'origin/main', '-S', FAKE_TOKEN, '--format=%h'), '');
 });
 
+test('a secret in a UTF-16 file is found, in the working tree and in a commit made by hand', () => {
+  const clone = path.join(dir, 'alex');
+  const remote = () => git(dir, '--git-dir=remote.git', 'rev-parse', 'main');
+  ok('alex', 'board', ['claim', 'infra/utf16'], claude);
+  fillNotes('alex', 'infra/utf16', 'none', claude);
+  const text = `\uFEFF# deploy\r\n$token = "${FAKE_TOKEN}"\r\n`;
+  for (const [label, content] of [['LE', Buffer.from(text, 'utf16le')], ['BE', Buffer.from(text, 'utf16le').swap16()]]) {
+    const [posts, pushed] = [db().length, remote()];
+    const attempt = (pattern) => {
+      const res = run('alex', 'board', ['continue', 'infra/utf16'], claude);
+      assert.equal(res.code, 1, label);
+      assert.match(res.err, pattern, label);
+      assert.ok(!res.err.replaceAll('\0', '').includes(FAKE_TOKEN), label);
+      assert.deepEqual([db().length, remote()], [posts, pushed], label);
+    };
+    fs.writeFileSync(path.join(clone, 'kit', 'deploy.ps1'), content);
+    attempt(/kit\/deploy\.ps1 looks like it contains a secret \(line 2 /);
+    git(clone, 'add', 'kit/deploy.ps1');
+    git(clone, 'commit', '-qm', 'wip');
+    attempt(/commit [0-9a-f]{7} looks like it contains a secret/);
+    git(clone, 'reset', '-q', '--hard', 'HEAD~1');
+  }
+  ok('alex', 'board', ['release', 'infra/utf16'], claude);
+});
+
+test('a check-in takes only notes of your own, and commits no other notes', () => {
+  const clone = path.join(dir, 'alex');
+  ok('alex', 'board', ['claim', 'docs/shared'], claude);
+  const mine = fillNotes('alex', 'docs/shared', 'none', claude);
+  const folder = path.join(clone, path.dirname(mine));
+  const theirs = path.join(folder, '20260102T090000-robin.md');
+  const link = path.join(folder, '20260102T090000-alex.md');
+  fs.writeFileSync(theirs, 'status: open\n');
+  // Windows lets anyone make a junction, but not a link to a file.
+  fs.symlinkSync(process.platform === 'win32' ? folder : theirs, link, 'junction');
+
+  const posts = db().length;
+  refused(/-robin\.md is not one of your notes files/, 'alex', 'board', ['continue', 'docs/shared', '--notes', theirs], claude);
+  refused(/no notes file/, 'alex', 'board', ['continue', 'docs/shared', '--notes', link], claude);
+  assert.equal(fs.readFileSync(theirs, 'utf8'), 'status: open\n');
+  assert.equal(db().length, posts);
+  fs.unlinkSync(link);
+
+  ok('alex', 'board', ['continue', 'docs/shared', '--notes', path.join(clone, mine)], claude);
+  assert.equal(git(clone, 'show', '--name-only', '--format=', 'HEAD'), mine);
+  fs.rmSync(theirs);
+  ok('alex', 'board', ['release', 'docs/shared'], claude);
+});
+
+test('a command with an option or a task it does not take does nothing', () => {
+  const posts = db().length;
+  for (const command of ['claim', 'notes']) {
+    for (const flag of ['--help', '-h', '--force']) refused(/Unknown option/, 'alex', 'board', [command, 'docs/args', flag], claude);
+    refused(/takes one task, got also: docs\/two/, 'alex', 'board', [command, 'docs/args', 'docs/two'], claude);
+  }
+  for (const command of ['notes', 'done']) refused(/is not a group/, 'alex', 'board', [command, 'nonsense/x'], claude);
+  refused(/you don't hold docs\/args/, 'alex', 'board', ['stuck', 'docs/args', 'help'], claude);
+  assert.equal(db().length, posts);
+  for (const id of ['docs/args', 'nonsense']) assert.ok(!fs.existsSync(path.join(dir, 'alex', 'tasks', id)), id);
+
+  ok('alex', 'board', ['claim', 'docs/args'], claude);
+  fillNotes('alex', 'docs/args', 'none', claude);
+  for (const flag of ['--help', '-h']) refused(/usage: stuck/, 'alex', 'board', ['stuck', 'docs/args', flag], claude);
+  ok('alex', 'board', ['stuck', 'docs/args', 'the', '--dry-run', 'flag', 'of', 're-deploy', 'exits', '-1'], claude);
+  assert.match(lines().at(-1), /\| STUCK \| the --dry-run flag of re-deploy exits -1$/);
+  ok('alex', 'board', ['done', 'docs/args'], claude);
+  for (const flag of ['--help', '-h']) refused(/usage: reverse/, 'alex', 'board', ['reverse', 'docs/args', flag], claude);
+  assert.match(lines().at(-1), /docs\/args \| DONE/);
+});
+
+test('a worker number that is empty or wrong is refused, and a worker waits only for its own tasks', () => {
+  const giveUp = '--import=data:text/javascript,setTimeout(()=>process.exit(9),4000).unref()';
+  const posts = db().length;
+  for (const flag of [['--worker='], ['--worker', '']]) {
+    refused(/--worker must be a number from 1 to 999, got: nothing/, 'alex', 'board', ['claim', 'docs/worker', ...flag], claude);
+  }
+  refused(/--worker must be a number.*abc/, 'alex', 'board', ['wait', '--worker', 'abc'], { ...claude, NODE_OPTIONS: giveUp });
+  assert.equal(db().length, posts);
+
+  const [one, two] = [['--worker', '1'], ['--worker', '2']];
+  const wait = (flags) => run('alex', 'board', ['wait', '--timeout', '1', ...flags], claude).out;
+  ok('alex', 'board', ['claim', 'docs/worker', ...one], { ...claude, FAKE_MINUTES_AGO: '50' });
+  ok('alex', 'board', ['claim', 'research/worker', ...two], claude);
+  for (const flags of [one, two, []]) wait(flags);
+  ok('robin', 'board', ['claim', 'docs/worker']);
+  ok('robin', 'intel', ['add', 'note', 'for-worker-2', '--task', 'research/worker', '--summary', 'x']);
+  const heard = (flags) => wait(flags).match(/\S+ \| (CLAIMED|FOUND)/g);
+  assert.deepEqual(heard(one), ['docs/worker | CLAIMED']);
+  assert.deepEqual(heard(two), ['research/worker | FOUND']);
+  assert.deepEqual(heard([]), ['docs/worker | CLAIMED', 'research/worker | FOUND']);
+  fillNotes('alex', 'research/worker', 'none', claude);
+  ok('alex', 'board', ['release', 'research/worker', ...two], claude);
+});
+
 test('posts from strangers are ignored, and a stranger is told why', () => {
   refused(/doesn't count posts from this account/, 'robin', 'board', ['claim', 'docs/public'], { FAKE_ROLE: 'NONE' });
   assert.doesNotMatch(ok('alex', 'board', ['status'], claude), /docs\/public/);
