@@ -193,6 +193,23 @@ test('refused posts never put a task on the board', () => {
   assert.equal(board([say(0, 'alex', `[Alex's Claude] backend/typo | OPEN | ${NOTES}`)], 1).tasks.length, 0);
 });
 
+test('a finding that is announced again is credited once', () => {
+  const found = (minutes, who, id, file, sha) =>
+    say(minutes, who.toLowerCase(), `[${who}] backend/x | FOUND | ${id} | verified | https://github.com/o/r/blob/${sha}/intel/${file}.md`);
+  const b = board(
+    [
+      found(0, 'Alex', 'note:a', 'note/a--alex-1', 'abc'),
+      found(1, 'Alex', 'note:a', 'note/a--alex-1', 'def'),
+      found(2, 'Alex', 'note:renamed', 'note/a--alex-1', 'fed'),
+      found(3, 'Alex', 'note:a', 'note/a--alex-2', 'fed'),
+      found(4, 'Robin', 'note:a', 'note/a--robin-1', 'fed'),
+      found(5, 'Alex', 'note:b', 'note/b--alex-1', 'fed'),
+    ],
+    6,
+  );
+  assert.deepEqual([b.who('Alex').findings, b.who('Robin').findings, b.task('backend/x').findings], [2, 1, 3]);
+});
+
 test('the dashboard never receives finding names or STUCK and REVERSED text', () => {
   const comments = [
     say(0, 'alex', "[Alex's Claude] backend/x | CLAIMED"),

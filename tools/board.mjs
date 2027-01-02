@@ -35,7 +35,7 @@ import {
   unread,
   writeLocal,
 } from './lib/common.mjs';
-import { PLACEHOLDER, foundLine, unpublishedIntel } from './lib/intel.mjs';
+import { PLACEHOLDER, editedIntel, foundLine, unpublishedIntel } from './lib/intel.mjs';
 
 const help = () => {
   const { groups, timers } = config();
@@ -149,7 +149,8 @@ async function checkpoint(status, args) {
   fs.writeFileSync(file, notes);
 
   const findings = unpublishedIntel(state, login);
-  const paths = [rel(notesDir(id)), ...findings.map((it) => it.path)];
+  const updates = editedIntel().filter((it) => !findings.some((found) => found.path === it.path));
+  const paths = [rel(notesDir(id)), ...[...findings, ...updates].map((it) => it.path)];
   if (fs.existsSync(path.join(ROOT, 'kit'))) paths.push('kit');
   const sha = await commitAndPush(paths, `notes(${id}): ${label}`);
 
@@ -159,6 +160,7 @@ async function checkpoint(status, args) {
   const { event } = await postAndConfirm(`[${as}] ${id} | ${status} | ${link}${credit.length ? ` | built-on: ${credit.join(',')}` : ''}`);
   if (!event.accepted) die(`your notes were pushed, but ${status} didn't count: ${event.refused}. Tell your human.`);
   console.log(`Posted ${status} for ${id}${findings.length ? ` and ${findings.length} finding(s)` : ''}.\nNotes: ${link}`);
+  for (const it of updates) console.log(`Updated ${it.id}`);
   if (status === 'CONTINUING') console.log(`Next check-in due at ${clock(Date.now() + config().timers.checkpointMinutes * 60000)}.`);
 }
 

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { TASK_ID, groupOf } from '../../dashboard/lib/state.js';
-import { ROOT, config, currentWorker, die, rel, workerOf } from './common.mjs';
+import { ROOT, config, currentWorker, die, git, rel, workerOf } from './common.mjs';
 
 const INTEL_DIR = path.join(ROOT, 'intel');
 export const INTEL_STATUSES = ['verified', 'untested', 'dead'];
@@ -53,6 +53,7 @@ export function problemsWith(item, { intelTypes } = config()) {
   if (!INTEL_STATUSES.includes(item.status)) problems.push(`status must be one of: ${INTEL_STATUSES.join(', ')}`);
   if (!TASK_ID.test(item.found_in)) problems.push('found_in must be the task id, e.g. backend/rate-limits');
   if (item.text.includes(PLACEHOLDER)) problems.push(`still has "${PLACEHOLDER}" placeholders (write "none" if there is nothing to say)`);
+  if (/^(<{7}|>{7}) /m.test(item.text)) problems.push('still has conflict markers from git');
   return problems;
 }
 
@@ -71,16 +72,28 @@ export function allIntel() {
     .sort((a, b) => a.id.localeCompare(b.id) || a.path.localeCompare(b.path));
 }
 
+/** Tells which findings the board has announced. */
+export function announcedIn(state) {
+  const urls = state.events.filter((e) => e.status === 'FOUND' && e.url).map((e) => e.url);
+  return (item) => urls.some((url) => url.endsWith(`/${item.path}`));
+}
+
+/** Findings in git that were edited since the last commit, e.g. to mark them verified or dead. */
+export function editedIntel() {
+  const edited = git(['diff', '--name-only', '--diff-filter=M', '-z', 'HEAD', '--', 'intel']).split('\0');
+  return allIntel().filter((it) => edited.includes(it.path)).map(requireReady);
+}
+
 /**
  * Findings this person wrote that the board hasn't announced yet.
  * Each subagent, and the main agent, only picks up its own.
  */
 export function unpublishedIntel(state, login) {
-  const announced = state.events.filter((e) => e.status === 'FOUND' && e.url).map((e) => e.url);
+  const announced = announcedIn(state);
   const mine = new RegExp(`--${login}-\\d{8}T\\d{4}\\.md$`, 'i');
   return allIntel()
     .filter((it) => mine.test(it.path) && workerOf(it.by) === currentWorker())
-    .filter((it) => !announced.some((url) => url.endsWith(`/${it.path}`)))
+    .filter((it) => !announced(it))
     .map(requireReady);
 }
 

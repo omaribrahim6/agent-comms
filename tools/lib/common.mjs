@@ -460,6 +460,16 @@ function warnAboutConflicts() {
   return files.length > 0;
 }
 
+/** Get what the team pushed. When that fails, say so and go on with what this clone has. */
+export async function pullLatest() {
+  try {
+    await withGitLock(() => git(['pull', '-q', '--ff-only'], { timeout: 30000 }));
+  } catch (err) {
+    const reason = /^(?:fatal|error): .*$/m.exec(err.message)?.[0] ?? err.message.split('\n')[0];
+    console.error(`WARNING: could not get the team's latest findings, so this shows only what this clone has. ${reason}`);
+  }
+}
+
 /** Commit the given paths, rebase on the remote and push. Returns the pushed commit. */
 export function commitAndPush(paths, message) {
   return withGitLock(() => {

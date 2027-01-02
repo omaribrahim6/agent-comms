@@ -72,6 +72,7 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
   const tasks = new Map();
   const people = new Map();
   const events = [];
+  const credited = new Set(); // findings that were counted, by id and by file
 
   const person = (login, as) => {
     const key = login.toLowerCase();
@@ -169,7 +170,12 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
       for (const author of t.assistedBy) person(author).assists -= 1;
       Object.assign(t, { state: 'open', doneBy: null, doneByName: null, doneAt: null, assistedBy: [] });
     },
-    FOUND(t, { who }) {
+    FOUND(t, { login, who, url, intel }) {
+      // Announcing a finding again, e.g. after an edit, links the same file at another commit.
+      const keys = [intel && `${login.toLowerCase()} ${intel}`, url?.replace(/\/blob\/[^/]+\//, '/blob/')].filter(Boolean);
+      const again = keys.some((key) => credited.has(key));
+      for (const key of keys) credited.add(key);
+      if (again) return;
       who.findings += 1;
       t.findings += 1;
     },
@@ -187,8 +193,8 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
     const url = firstUrl(p.fields);
     const task = getTask(p.task);
     const heldBy = task.holder;
-    const refused = rules[p.status](task, { login: c.login, who, at, as: p.as, url, fields: p.fields }) ?? null;
     const intel = p.status === 'FOUND' ? p.fields.find((f) => INTEL_ID.test(f)) ?? null : null;
+    const refused = rules[p.status](task, { login: c.login, who, at, as: p.as, url, intel, fields: p.fields }) ?? null;
     events.push({
       id: c.id,
       at,

@@ -263,6 +263,84 @@ test('a finding that is refused leaves no file behind', () => {
   ok('alex', 'board', ['release', 'infra/refused'], claude);
 });
 
+test('find does not match the instructions that every finding file carries', () => {
+  for (const word of ['token', 'password', 'url', 'dead']) {
+    assert.match(ok('robin', 'intel', ['find', word]), new RegExp(`No findings mention "${word}" yet`));
+  }
+});
+
+test('a finding for a group that does not exist is refused', () => {
+  const posts = db().length;
+  refused(/"bakend" is not a group/, 'alex', 'intel', ['add', 'note', 'lost', '--task', 'bakend/x', '--summary', 'x'], claude);
+  assert.equal(db().length, posts);
+});
+
+test('looking up findings says when it could not pull, and still shows what is here', () => {
+  const clone = path.join(dir, 'behind');
+  git(dir, 'clone', '-q', 'remote.git', 'behind');
+  for (const [key, value] of [['user.name', 'behind'], ['user.email', 'behind@example.com']]) git(clone, 'config', key, value);
+  const calm = run('behind', 'intel', ['find', 'src/orders']);
+  assert.deepEqual([calm.code, calm.err], [0, '']);
+
+  git(clone, 'commit', '-q', '--amend', '--allow-empty', '-m', 'not pushed');
+  const diverged = run('behind', 'intel', ['find', 'src/orders']);
+  assert.match(diverged.err, /^WARNING: could not get the team's latest findings.*fast-forward.*\n$/);
+
+  git(clone, 'remote', 'set-url', 'origin', path.join(dir, 'nowhere.git'));
+  for (const args of [['find', 'src/orders'], ['show', 'endpoint:orders-v2'], ['list'], ['map']]) {
+    const res = run('behind', 'intel', args);
+    assert.equal(res.code, 0, res.err);
+    assert.match(res.out, /endpoint:orders-v2/, args[0]);
+    assert.match(res.err, /^WARNING: could not get the team's latest findings.*\n$/, args[0]);
+  }
+});
+
+test('looking up findings waits for another agent that is running git', async () => {
+  const lock = path.join(dir, 'robin', '.board', 'git.lock');
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, '1-elsewhere'), '');
+  const finding = spawn('node', ['tools/intel.mjs', 'find', 'src/orders'], { cwd: path.join(dir, 'robin'), env: toolEnv('robin') });
+  const ended = new Promise((resolve) => finding.on('close', resolve));
+  const waits = () => fs.readdirSync(path.dirname(lock)).some((name) => name.startsWith(`git.lock.${finding.pid}-`));
+  while (!waits() && finding.exitCode === null) await new Promise((resolve) => setTimeout(resolve, 50));
+  const early = finding.exitCode;
+  fs.rmSync(lock, { recursive: true });
+  assert.equal(await ended, 0);
+  assert.equal(early, null, 'did not wait');
+});
+
+test('an edit to a published finding is pushed, and not announced or credited again', () => {
+  ok('alex', 'intel', ['add', 'note', 'limits', '--task', 'infra/edit', '--summary', 'x'], claude);
+  const announced = () => lines().filter((l) => l.includes('note:limits'));
+  const credit = () => JSON.parse(ok('alex', 'board', ['status', '--json'], claude)).people.find((p) => p.login === 'alex').findings;
+  const before = credit();
+  const file = /intel\/note\/.*$/.exec(announced()[0])[0];
+  const full = path.join(dir, 'alex', file);
+  const original = fs.readFileSync(full, 'utf8');
+  const mark = (status) => fs.writeFileSync(full, original.replace('status: untested', `status: ${status}`));
+  const pushed = () => git(dir, '--git-dir=remote.git', 'show', `main:${file}`);
+
+  ok('alex', 'board', ['claim', 'infra/edit'], claude);
+  fillNotes('alex', 'infra/edit', 'none', claude);
+  for (const [status, problem] of [['checked', /status must be one of/], [`dead\n<<<<<<< Updated upstream`, /conflict markers/]]) {
+    mark(status);
+    refused(problem, 'alex', 'board', ['continue', 'infra/edit'], claude);
+  }
+  mark('verified');
+  assert.match(ok('alex', 'board', ['continue', 'infra/edit'], claude), /Updated note:limits/);
+  assert.match(pushed(), /^status: verified$/m);
+
+  mark('dead');
+  const out = ok('alex', 'intel', ['publish', file], claude);
+  assert.match(out, /Updated note:limits/);
+  assert.doesNotMatch(out, /FOUND/);
+  assert.match(pushed(), /^status: dead$/m);
+
+  assert.equal(announced().length, 1);
+  assert.equal(credit(), before);
+  ok('alex', 'board', ['release', 'infra/edit'], claude);
+});
+
 test('secrets are never posted, committed or echoed', () => {
   ok('alex', 'board', ['claim', 'infra/keys'], claude);
   const posts = db().length;
