@@ -541,6 +541,39 @@ test('a worker number that is empty or wrong is refused, and a worker waits only
   ok('alex', 'board', ['release', 'research/worker', ...two], claude);
 });
 
+test('a post that GitHub saved counts when its answer got lost, and one that it did not save is a failure', () => {
+  const flaky = (name, when) => {
+    fs.writeFileSync(
+      path.join(dir, name),
+      `const cp = require('node:child_process'), real = cp.execFileSync;
+let posted = false, failed = 0;
+cp.execFileSync = function (file, args, opts) {
+  const cut = () => { throw Object.assign(new Error('cut'), { stderr: 'connection reset' }); };
+  if (file !== 'gh') return real.call(this, file, args, opts);
+  const post = args.includes('POST');
+  ${when}
+};
+require('node:module').syncBuiltinESMExports();`,
+    );
+    return { ...claude, NODE_OPTIONS: `--require=../${name}` };
+  };
+  const send = 'real.call(this, file, args, opts)';
+  const lost = flaky('lost.cjs', `const out = ${send}; if (post) cut(); return out;`);
+  const blip = flaky('blip.cjs', `if (posted && !failed++) cut(); posted ||= post; return ${send};`);
+  const refusedPost = flaky('refused.cjs', `if (post) cut(); return ${send};`);
+  const offline = flaky('offline.cjs', `posted ||= post; if (posted) cut(); return ${send};`);
+
+  refused(/connection reset/, 'alex', 'board', ['claim', 'docs/lost'], refusedPost);
+  refused(/may have been posted/, 'alex', 'board', ['claim', 'docs/lost'], offline);
+  for (const env of [lost, blip]) {
+    assert.match(ok('alex', 'board', ['claim', 'docs/lost'], env), /Claimed docs\/lost/);
+    fillNotes('alex', 'docs/lost', 'none', claude);
+    assert.match(ok('alex', 'board', ['release', 'docs/lost'], env), /Posted OPEN/);
+  }
+  refused(/connection reset/, 'alex', 'board', ['claim', 'docs/lost'], refusedPost); // the same line as before
+  assert.equal(lines().filter((line) => line.includes('docs/lost')).length, 4);
+});
+
 test('posts from strangers are ignored, and a stranger is told why', () => {
   refused(/doesn't count posts from this account/, 'robin', 'board', ['claim', 'docs/public'], { FAKE_ROLE: 'NONE' });
   assert.doesNotMatch(ok('alex', 'board', ['status'], claude), /docs\/public/);

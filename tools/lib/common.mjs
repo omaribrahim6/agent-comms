@@ -222,11 +222,12 @@ function ensureBoardIssue(issue, timeout) {
   writeLocal(key, '1');
 }
 
+const cacheName = (issue) => `comments-${repo().replace('/', '_')}-${issue}.json`;
+const savedComments = (issue) => JSON.parse(readLocal(cacheName(issue)) || '[]');
+
 function fetchIssue(issue, timeout) {
   ensureBoardIssue(issue, timeout);
-  const cacheName = `comments-${repo().replace('/', '_')}-${issue}.json`;
-  const saved = readLocal(cacheName);
-  const byId = new Map((saved ? JSON.parse(saved) : []).map((c) => [c.id, c]));
+  const byId = new Map(savedComments(issue).map((c) => [c.id, c]));
   const since = resumePoint(byId.values());
   for (let page = 1; ; page++) {
     const query = `per_page=100&page=${page}${since ? `&since=${encodeURIComponent(since)}` : ''}`;
@@ -235,7 +236,7 @@ function fetchIssue(issue, timeout) {
     if (rows.length < 100) break;
   }
   const comments = [...byId.values()];
-  writeLocal(cacheName, JSON.stringify(comments));
+  writeLocal(cacheName(issue), JSON.stringify(comments));
   if (issue === activeIssue() && comments.length >= ISSUE_WARNING) {
     process.stderr.write(
       `board: issue #${issue} has ${comments.length} of ${ISSUE_LIMIT} comments GitHub allows. ` +
@@ -263,19 +264,42 @@ export function loadState() {
 export function post(line) {
   if (!parseLine(line)) die(`not a valid board line: ${line}`);
   refuseSecrets(line, 'this post');
-  ensureBoardIssue(activeIssue());
-  return gh(`repos/${repo()}/issues/${activeIssue()}/comments`, { body: line }).id;
+  const issue = activeIssue();
+  ensureBoardIssue(issue);
+  const before = new Set(savedComments(issue).map((c) => c.id));
+  try {
+    return gh(`repos/${repo()}/issues/${issue}/comments`, { body: line }).id;
+  } catch (err) {
+    // The answer can get lost after GitHub saved the post, so look before calling it failed.
+    let comments;
+    try {
+      comments = fetchIssue(issue);
+    } catch {
+      die(`${err.message}. It may have been posted all the same, so look at status before you try again.`);
+    }
+    const login = me().toLowerCase();
+    const saved = comments.find((c) => !before.has(c.id) && c.login.toLowerCase() === login && c.body === line);
+    if (!saved) throw err;
+    return saved.id;
+  }
 }
 
 /** Post a line, then replay the board to see whether it counted. */
 export async function postAndConfirm(line) {
   const id = post(line);
+  let unreadable;
   for (let attempt = 0; attempt < 4; attempt++) {
-    const state = loadState();
-    const event = state.events.find((e) => e.id === id);
-    if (event) return { state, event };
+    try {
+      const state = loadState();
+      const event = state.events.find((e) => e.id === id);
+      if (event) return { state, event };
+      unreadable = null;
+    } catch (err) {
+      unreadable = err.message;
+    }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+  if (unreadable) die(`this was posted, but the board can't be read to see whether it counted, so look at status before you go on. ${unreadable}`);
   die(
     `@${me()} posted, but the board doesn't count posts from this account. ` +
       'Make it a collaborator on the repo, or add it to trustedAuthors in board.config.json.',
