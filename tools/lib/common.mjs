@@ -198,11 +198,6 @@ export function postAs() {
   return `${name}'s ${agent}${worker ? ` #${worker}` : ''}`;
 }
 
-/** The worker number in a "by:" line: "Alex's Claude #3 (@alex)" -> "3". */
-export function workerOf(as) {
-  return /#(\d{1,3})(?:\s*\(@[^)]*\))?\s*$/.exec(String(as ?? ''))?.[1] ?? null;
-}
-
 // ---------------------------------------------------------------- reading and posting
 
 const ISSUE_LIMIT = 2500; // GitHub refuses comments on an issue past this

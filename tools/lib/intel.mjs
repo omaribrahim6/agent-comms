@@ -3,8 +3,8 @@
 // with a header between --- lines.
 import fs from 'node:fs';
 import path from 'node:path';
-import { TASK_ID, groupOf } from '../../dashboard/lib/state.js';
-import { ROOT, config, currentWorker, die, rel, workerOf } from './common.mjs';
+import { TASK_ID, groupOf, workerOf } from '../../dashboard/lib/state.js';
+import { ROOT, config, currentWorker, die, rel } from './common.mjs';
 
 const INTEL_DIR = path.join(ROOT, 'intel');
 export const INTEL_STATUSES = ['verified', 'untested', 'dead'];

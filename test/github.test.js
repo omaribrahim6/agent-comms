@@ -17,22 +17,41 @@ const row = (id, role = 'OWNER') => ({
 test('reads every page of every issue', async () => {
   const calls = [];
   const fetchImpl = async (url) => {
-    calls.push(url.pathname + url.searchParams.get('page'));
+    calls.push(url.pathname);
     const issue = Number(/issues\/(\d+)/.exec(url.pathname)[1]);
+    if (!url.pathname.endsWith('/comments')) return Response.json({ number: issue });
     const page = Number(url.searchParams.get('page'));
     const rows = issue === 1 && page === 1 ? Array.from({ length: 100 }, (_, i) => row(i + 1)) : [row(issue * 1000)];
     return Response.json(rows);
   };
   const comments = await loadComments({ repo: 'o/pages', issues: [1, 2], token: 't', fetchImpl });
   assert.equal(comments.length, 102);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5, 'one check per issue and three pages of comments');
   await loadComments({ repo: 'o/pages', issues: [1, 2], token: 't', fetchImpl });
-  assert.equal(calls.length, 3, 'a second read within 10 seconds uses memory');
+  assert.equal(calls.length, 5, 'a second read within 10 seconds uses memory');
 });
 
 test('a missing issue explains itself', async () => {
   const fetchImpl = async () => new Response('', { status: 404 });
   await assert.rejects(loadComments({ repo: 'o/missing', issues: [1], token: 't', fetchImpl }), /issue #1 was not found/);
+});
+
+test('a pull request is refused as a board issue', async () => {
+  const fetchImpl = async (url) => Response.json(url.pathname.endsWith('/comments') ? [row(1)] : { number: 3, pull_request: {} });
+  await assert.rejects(loadComments({ repo: 'o/pr', issues: [3], token: 't', fetchImpl }), /#3 is a pull request, not a board issue/);
+});
+
+test('a board issue is checked once, not on every refresh', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-05T10:00:00Z') });
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url.pathname);
+    return Response.json(url.pathname.endsWith('/comments') ? [row(1)] : { number: 1 });
+  };
+  await loadComments({ repo: 'o/once', issues: [1], token: 't', fetchImpl });
+  t.mock.timers.tick(11_000);
+  await loadComments({ repo: 'o/once', issues: [1], token: 't', fetchImpl });
+  assert.deepEqual(calls, ['/repos/o/once/issues/1', '/repos/o/once/issues/1/comments', '/repos/o/once/issues/1/comments']);
 });
 
 test('strangers on a public repo do not count; collaborators and trusted bots do', () => {

@@ -16,7 +16,9 @@ const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
-export const isRepo = (value) => REPO.test(value);
+const matches = (re, value) => typeof value === 'string' && re.test(value);
+
+export const isRepo = (value) => matches(REPO, value);
 
 /** Turn the raw JSON into a complete config, or throw one error listing every problem. */
 export function parseConfig(raw) {
@@ -39,13 +41,13 @@ export function parseConfig(raw) {
     'project.issues must list at least one issue number, oldest first, e.g. [1]',
   );
   check(!project.repo || isRepo(project.repo), 'project.repo must look like owner/name, or be empty to use the git remote');
-  check(COLOR.test(accentColor), 'project.accentColor must be a hex color, e.g. "#F2B84B"');
+  check(matches(COLOR, accentColor), 'project.accentColor must be a hex color, e.g. "#F2B84B"');
   check(
-    groups.length > 0 && uniqueList(groups, (g) => SLUG.test(g)),
+    groups.length > 0 && uniqueList(groups, (g) => matches(SLUG, g)),
     'groups must be unique lowercase names (letters, digits, dashes)',
   );
   check(
-    intelTypes.length > 0 && uniqueList(intelTypes, (t) => SLUG.test(t)),
+    intelTypes.length > 0 && uniqueList(intelTypes, (t) => matches(SLUG, t)),
     'intelTypes must be unique lowercase names (letters, digits, dashes)',
   );
   for (const [name, value] of Object.entries(timers)) {
@@ -56,8 +58,12 @@ export function parseConfig(raw) {
   check(uniqueList(trustedAuthors, (a) => typeof a === 'string'), 'trustedAuthors must be a list of GitHub logins');
   check(Array.isArray(secretPatterns), 'secretPatterns must be a list of regular expressions');
   for (const pattern of Array.isArray(secretPatterns) ? secretPatterns : []) {
+    if (typeof pattern !== 'string') {
+      problems.push(`secretPatterns: ${JSON.stringify(pattern)} must be a string`);
+      continue;
+    }
     try {
-      new RegExp(pattern);
+      check(!new RegExp(pattern).test(''), `secretPatterns: "${pattern}" matches empty text, so it would refuse every post`);
     } catch {
       problems.push(`secretPatterns: ${pattern} is not a valid regular expression`);
     }
