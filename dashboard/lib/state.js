@@ -31,6 +31,11 @@ export function humanName(as) {
   return (i > 0 ? as.slice(0, i) : as).trim();
 }
 
+/** The worker number in a prefix or a "by:" line: "Alex's Claude #3 (@alex)" -> "3". */
+export function workerOf(as) {
+  return /#(\d{1,3})(?:\s*\(@[^)]*\))?\s*$/.exec(String(as ?? ''))?.[1] ?? null;
+}
+
 export function groupOf(task) {
   return task.split('/')[0];
 }
@@ -119,20 +124,19 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
   };
   const letGo = (t) => Object.assign(t, { holder: null, holderName: null, holderAs: null, claimedAt: null, stretchStart: null, stuck: null });
 
+  const isFresh = (t, at) => !!t.holder && at <= t.claimedAt + staleMs;
+  // Your own agents share a login, so the worker number tells whether another of them took the task over.
+  const otherWorkerHolds = (t, { at, as }) => isFresh(t, at) && workerOf(t.holderAs) !== workerOf(as);
+
   // Each rule returns why the post doesn't count, or nothing when it does.
   const rules = {
     CLAIMED(t, { login, who, at, as }) {
       if (t.state === 'done') return 'already done';
-      const holds = same(t.holder, login);
-      const fresh = t.holder && at <= t.claimedAt + staleMs;
-      // Your own agents share a login, so a fresh claim by another of them is refused too.
-      if (fresh && (!holds || t.holderAs !== as)) return `held by ${t.holderAs}`;
-      if (!fresh) {
-        closeStretch(t, at);
-        t.stretchStart = at;
-      }
-      if (!holds) Object.assign(t, { holder: login, holderName: who.name });
-      Object.assign(t, { holderAs: as, state: 'claimed', claimedAt: at, stuck: null });
+      // Two sessions can have the same login and prefix, so this refuses your own fresh claim too. CONTINUING renews it.
+      if (isFresh(t, at)) return `held by ${t.holderAs}`;
+      closeStretch(t, at);
+      if (!same(t.holder, login)) Object.assign(t, { holder: login, holderName: who.name });
+      Object.assign(t, { holderAs: as, state: 'claimed', claimedAt: at, stretchStart: at, stuck: null });
     },
     CONTINUING(t, { login, at, as, url }) {
       if (!same(t.holder, login)) return 'not the holder';
@@ -140,18 +144,18 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
       // A handover between your own agents keeps the claim.
       Object.assign(t, { stretchStart: at, claimedAt: at, holderAs: as, notes: url ?? t.notes, stuck: null });
     },
-    OPEN(t, { login, at, url }) {
+    OPEN(t, { login, at, as, url }) {
       if (!same(t.holder, login)) return 'not the holder';
+      if (otherWorkerHolds(t, { at, as })) return `held by ${t.holderAs}`;
       closeStretch(t, at);
       t.releases += 1;
       t.notes = url ?? t.notes;
       t.state = 'open';
       letGo(t);
     },
-    DONE(t, { login, who, at, url, fields }) {
+    DONE(t, { login, who, at, as, url, fields }) {
       if (t.state === 'done') return 'already done';
-      const holds = same(t.holder, login);
-      if (t.holder && !holds && at <= t.claimedAt + staleMs) return `held by ${t.holderAs}`;
+      if ((isFresh(t, at) && !same(t.holder, login)) || otherWorkerHolds(t, { at, as })) return `held by ${t.holderAs}`;
       closeStretch(t, at);
       letGo(t);
       Object.assign(t, { state: 'done', doneBy: login, doneByName: who.name, doneAt: at, notes: url ?? t.notes, assistedBy: [] });
@@ -173,8 +177,9 @@ export function buildState(comments, { now = Date.now(), timers } = {}) {
       who.findings += 1;
       t.findings += 1;
     },
-    STUCK(t, { login, at, fields }) {
+    STUCK(t, { login, at, as, fields }) {
       if (!same(t.holder, login)) return 'not the holder';
+      if (otherWorkerHolds(t, { at, as })) return `held by ${t.holderAs}`;
       t.stuck = { at, text: fields.join(' | ') };
     },
   };

@@ -215,6 +215,21 @@ test('a stale claim can be taken over', () => {
   ok('robin', 'board', ['claim', 'docs/old']);
 });
 
+test('a worker that lost its stale claim is refused before anything is pushed or posted', () => {
+  const id = 'docs/displaced';
+  ok('alex', 'board', ['claim', id, '--worker', '1'], { ...claude, FAKE_MINUTES_AGO: '50' });
+  ok('alex', 'board', ['claim', id, '--worker', '2'], claude);
+  fillNotes('alex', id, 'none', claude);
+  const remote = () => git(dir, '--git-dir=remote.git', 'rev-parse', 'main');
+  const before = [db().length, remote()];
+  for (const args of [['release', id], ['done', id], ['stuck', id, 'help']]) {
+    refused(/held by Alex's Claude #2/, 'alex', 'board', [...args, '--worker', '1'], claude);
+    assert.deepEqual([db().length, remote()], before, args[0]);
+  }
+  ok('alex', 'board', ['stuck', id, 'help', '--worker', '2'], claude);
+  ok('alex', 'board', ['release', id, '--worker', '2'], claude);
+});
+
 test('wait hears that a claim was taken over, and not what happens to the task after that', () => {
   const wait = () => run('alex', 'board', ['wait', '--timeout', '1'], claude);
   ok('alex', 'board', ['claim', 'docs/taken'], { ...claude, FAKE_MINUTES_AGO: '50' });
