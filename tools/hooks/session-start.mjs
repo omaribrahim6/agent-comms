@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Session start hook: the board at a glance. Whatever it prints becomes context for the agent.
-import { agentLabel, config, fetchComments, knownLogin, myName, news, postAs, stateFrom } from '../lib/common.mjs';
+import { agentLabel, config, fetchComments, knownLogin, myName, news, postAs, stateFrom, useHookAgent } from '../lib/common.mjs';
 
 try {
+  useHookAgent();
   const out = [];
   if (!myName() || !knownLogin()) {
     out.push(

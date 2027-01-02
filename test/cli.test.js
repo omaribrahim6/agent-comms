@@ -424,6 +424,15 @@ test('Claude and Codex in the same clone each see every new post once', () => {
   assert.match(run('alex', 'hooks/prompt', [], claude).out, /news for both/);
   assert.match(codexHook('UserPromptSubmit'), /news for both/);
   for (const env of [claude, codex]) assert.match(ok('alex', 'board', ['unread'], env), /Nothing new/);
+
+  // A new agent seeds from the legacy cursor instead of replaying already-read posts.
+  ok('alex', 'board', ['unread']);
+  assert.match(ok('alex', 'board', ['unread'], { GEMINI_CLI: '1' }), /Nothing new/);
+
+  // Normal CLI commands never strip --agent from free text or swallow bad --agent in wait.
+  ok('robin', 'board', ['stuck', 'docs/old', 'pass', '--agent', 'bogus', 'here']);
+  assert.match(lines().at(-1), /pass --agent bogus here$/);
+  refused(/Unknown option/, 'alex', 'board', ['wait', '--agent', 'bogus'], claude);
 });
 
 test('reclaiming a task in the same minute starts fresh notes', () => {
