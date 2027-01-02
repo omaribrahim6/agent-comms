@@ -133,6 +133,7 @@ test('claim, refuse a second claim, hand off, finish with credit, reverse', () =
   refused(/held by Alex's Claude/, 'robin', 'board', ['done', 'backend/x']);
   refused(/another|held by/, 'alex', 'board', ['claim', 'backend/x', '--worker', '2'], claude);
   refused(/is not a group/, 'robin', 'board', ['claim', 'nonsense/x']);
+  refused(/If you claimed it, go on.*If not, another session with your name/, 'alex', 'board', ['claim', 'backend/x'], claude);
 
   refused(/placeholders/, 'alex', 'board', ['continue', 'backend/x'], claude);
   const alexNotes = fillNotes('alex', 'backend/x', 'none', claude);
