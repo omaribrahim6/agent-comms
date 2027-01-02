@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Session start hook: the board at a glance. Whatever it prints becomes context for the agent.
-import { config, fetchComments, knownLogin, myName, news, postAs, stateFrom } from '../lib/common.mjs';
+import { agentLabel, config, fetchComments, knownLogin, myName, news, postAs, stateFrom, useHookAgent } from '../lib/common.mjs';
 
 try {
+  useHookAgent();
   const out = [];
   if (!myName() || !knownLogin()) {
     out.push(
@@ -17,7 +18,10 @@ try {
     const mine = tasks.filter((t) => t.holder?.toLowerCase() === login);
     const count = (state) => tasks.filter((t) => t.state === state).length;
     out.push(`${config().project.name}: ${count('done')} done, ${count('claimed')} claimed, ${count('open')} open.`);
-    out.push(`You post as [${postAs()}]. Rules: PROTOCOL.md. Commands: node tools/board.mjs help`);
+    const prefix = agentLabel()
+      ? ` [${postAs()}]`
+      : `: agent unknown, run node tools/board.mjs init --as "${myName()}'s <your agent or model>"`;
+    out.push(`You post as${prefix}. Rules: PROTOCOL.md. Commands: node tools/board.mjs help`);
     if (mine.length) {
       out.push(`Your claims: ${mine.map((t) => `${t.holderAs} on ${t.id} (${t.claimMinutes} min${t.overdue ? ', check-in due' : ''})`).join('; ')}`);
     }

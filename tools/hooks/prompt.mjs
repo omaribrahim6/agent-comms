@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Prompt hook: posts since the last prompt, and a reminder when one of your claims needs a check-in.
 // Prints nothing when there is nothing to say.
-import { fetchComments, knownLogin, myName, news, stateFrom } from '../lib/common.mjs';
+import { fetchComments, knownLogin, myName, news, stateFrom, useHookAgent } from '../lib/common.mjs';
 
 function lines() {
+  useHookAgent();
   if (!myName() || !knownLogin()) return [];
   const comments = fetchComments({ timeout: 7000 });
   const out = news(comments, 15);

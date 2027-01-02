@@ -173,6 +173,27 @@ test("your own subagents can't take each other's fresh claims, but can hand over
   assert.equal(b.people.length, 1);
 });
 
+test('two sessions with the same prefix cannot both claim a task, but a stale claim can be taken back', () => {
+  const claim = (m) => say(m, 'alex', "[Alex's Codex] backend/x | CLAIMED");
+  const b = board([claim(0), claim(0), claim(5), claim(46)], 47);
+  assert.deepEqual(b.refusals, [null, "held by Alex's Codex", "held by Alex's Codex", null]);
+  assert.equal(b.task('backend/x').claimMinutes, 1);
+});
+
+test('a worker that lost its stale claim cannot release, finish or mark stuck the new claim', () => {
+  const post = (m, as, status) => say(m, 'alex', `[${as}] backend/x | ${status} | ${NOTES}`);
+  for (const status of ['OPEN', 'DONE', 'STUCK']) {
+    for (const [before, after] of [["Alex's Claude #1", "Alex's Claude #2"], ["Alex's Claude", "Alex's Claude #2"], ["Alex's Claude #1", "Alex's Claude"]]) {
+      const taken = [post(0, before, 'CLAIMED'), post(50, after, 'CLAIMED')];
+      const b = board([...taken, post(51, before, status)], 52);
+      assert.deepEqual(b.refusals, [null, null, `held by ${after}`], status);
+      assert.deepEqual([b.task('backend/x').holderAs, b.task('backend/x').stuck], [after, null], status);
+      assert.equal(board([...taken, post(51, after, status)], 52).refusals.at(-1), null, status);
+      assert.equal(board([...taken, post(96, before, status)], 97).refusals.at(-1), null, `${status} on a stale claim`);
+    }
+  }
+});
+
 test('hard: released twice, or an hour spent', () => {
   const round = (m) => [say(m, 'alex', "[Alex's Claude] docs/a | CLAIMED"), say(m + 1, 'alex', `[Alex's Claude] docs/a | OPEN | ${NOTES}`)];
   assert.equal(board(round(0), 5).task('docs/a').hard, false);

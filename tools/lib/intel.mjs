@@ -3,8 +3,8 @@
 // with a header between --- lines.
 import fs from 'node:fs';
 import path from 'node:path';
-import { TASK_ID, groupOf } from '../../dashboard/lib/state.js';
-import { ROOT, config, currentWorker, die, git, rel, workerOf } from './common.mjs';
+import { TASK_ID, groupOf, workerOf } from '../../dashboard/lib/state.js';
+import { ROOT, config, currentWorker, die, git, rel } from './common.mjs';
 
 const INTEL_DIR = path.join(ROOT, 'intel');
 export const INTEL_STATUSES = ['verified', 'untested', 'dead'];
@@ -78,10 +78,13 @@ export function announcedIn(state) {
   return (item) => urls.some((url) => url.endsWith(`/${item.path}`));
 }
 
-/** Findings in git that were edited since the last commit, e.g. to mark them verified or dead. */
-export function editedIntel() {
+/** Findings this agent wrote and later edited in git, e.g. to mark them verified or dead. */
+export function editedIntel(login) {
   const edited = git(['diff', '--name-only', '--diff-filter=M', '-z', 'HEAD', '--', 'intel']).split('\0');
-  return allIntel().filter((it) => edited.includes(it.path)).map(requireReady);
+  const mine = new RegExp(`--${login}-\\d{8}T\\d{4}\\.md$`, 'i');
+  return allIntel()
+    .filter((it) => edited.includes(it.path) && mine.test(it.path) && workerOf(it.by) === currentWorker())
+    .map(requireReady);
 }
 
 /**

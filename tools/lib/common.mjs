@@ -150,10 +150,21 @@ function takeFlag(name) {
   }
   return null;
 }
-const WORKER = takeFlag('worker') ?? process.env.BOARD_WORKER ?? null;
+const WORKER = takeFlag('worker') ?? (process.env.BOARD_WORKER || null);
+let hookAgent = null;
+const AGENT_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
-/** Which coding agent is running this command, from the variables each one sets. */
+/** Only hooks pass --agent, so normal commands never strip it from free text. */
+export function useHookAgent() {
+  const agent = takeFlag('agent');
+  if (agent === null) return;
+  if (!Object.hasOwn(AGENT_LABELS, agent)) die(`--agent must be one of: ${Object.keys(AGENT_LABELS).join(', ')}, got: ${agent}`);
+  hookAgent = { key: agent, label: AGENT_LABELS[agent] };
+}
+
+/** Which coding agent is running this command: what the hook passed, or else the variables each one sets. */
 export function detectAgent(env = process.env) {
+  if (hookAgent) return hookAgent;
   const ai = String(env.AI_AGENT || '').toLowerCase();
   if (env.OPENCODE === '1' || ai.startsWith('opencode')) return { key: 'opencode', label: 'OpenCode' };
   if (env.CODEX_MANAGED_PACKAGE_ROOT || env.CODEX_CI || env.CODEX_SANDBOX || env.CODEX_THREAD_ID || ai.startsWith('codex')) {
@@ -176,8 +187,8 @@ export function agentLabel() {
 }
 
 export function currentWorker() {
-  if (!WORKER) return null;
-  if (!/^[1-9]\d{0,2}$/.test(WORKER)) die(`--worker must be a number from 1 to 999, got: ${WORKER}`);
+  if (WORKER === null) return null;
+  if (!/^[1-9]\d{0,2}$/.test(WORKER)) die(`--worker must be a number from 1 to 999, got: ${WORKER || 'nothing'}`);
   return WORKER;
 }
 
@@ -190,11 +201,6 @@ export function postAs() {
   if (!AGENT_RE.test(agent)) die(`agent name must be 1-24 characters without ] # | or ': ${agent}`);
   const worker = currentWorker();
   return `${name}'s ${agent}${worker ? ` #${worker}` : ''}`;
-}
-
-/** The worker number in a "by:" line: "Alex's Claude #3 (@alex)" -> "3". */
-export function workerOf(as) {
-  return /#(\d{1,3})(?:\s*\(@[^)]*\))?\s*$/.exec(String(as ?? ''))?.[1] ?? null;
 }
 
 // ---------------------------------------------------------------- reading and posting
@@ -276,11 +282,13 @@ export async function postAndConfirm(line) {
   );
 }
 
-/** Posts by others since the last call. Each key and each worker keeps its own position. */
+/** Posts by others since the last call. Each key, each agent and each worker keeps its own position. */
 export function unread(comments, key = 'main') {
   const worker = currentWorker();
-  const cursor = `cursor-${key}${worker ? `-w${worker}` : ''}-${repo().replace('/', '_')}`;
-  const seen = Number(readLocal(cursor) || 0);
+  const agent = detectAgent()?.key;
+  const legacy = `cursor-${key}${worker ? `-w${worker}` : ''}-${repo().replace('/', '_')}`;
+  const cursor = agent ? `cursor-${key}-${agent}${worker ? `-w${worker}` : ''}-${repo().replace('/', '_')}` : legacy;
+  const seen = Number(readLocal(cursor) ?? (agent ? readLocal(legacy) : null) ?? 0);
   const fresh = seen ? comments.filter((c) => c.id > seen) : comments.slice(-10);
   if (comments.length) writeLocal(cursor, String(comments.at(-1).id));
   const login = me().toLowerCase();
@@ -314,9 +322,13 @@ export const UNTRUSTED_HEADER =
 
 /** The first secret-looking match as { pattern, line }, or null. Never returns the secret itself. */
 export function findSecret(text, patterns = config().secretPatterns) {
-  for (const pattern of patterns) {
-    const m = new RegExp(pattern).exec(text);
-    if (m) return { pattern, line: text.slice(0, m.index).split('\n').length };
+  // UTF-16, which PowerShell writes by default, has a NUL next to every ASCII character.
+  const copies = text.includes('\0') ? [text, text.replaceAll('\0', '')] : [text];
+  for (const copy of copies) {
+    for (const pattern of patterns) {
+      const m = new RegExp(pattern).exec(copy);
+      if (m) return { pattern, line: copy.slice(0, m.index).split('\n').length };
+    }
   }
   return null;
 }

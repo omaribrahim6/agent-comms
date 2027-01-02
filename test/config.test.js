@@ -27,3 +27,19 @@ test('every mistake is reported at once', () => {
     (err) => ['issues', 'repo', 'accentColor', 'groups', 'staleMinutes', 'typo', 'secretPatterns'].every((word) => err.message.includes(word)),
   );
 });
+
+test('names, repo and color must be strings', () => {
+  for (const value of [1, null, ['a']]) {
+    assert.throws(() => parseConfig({ groups: [value] }), /groups must be/, `groups: ${JSON.stringify(value)}`);
+    assert.throws(() => parseConfig({ intelTypes: [value] }), /intelTypes must be/, `intelTypes: ${JSON.stringify(value)}`);
+  }
+  assert.throws(() => parseConfig({ project: { repo: ['o/r'] } }), /project\.repo must/);
+  assert.throws(() => parseConfig({ project: { accentColor: ['#fff'] } }), /project\.accentColor must/);
+});
+
+test('a secret pattern that is not text or would match every post is refused', () => {
+  for (const pattern of ['', 'a*', 'token|', [], ['x'], null, 1]) {
+    assert.throws(() => parseConfig({ secretPatterns: [pattern] }), /secretPatterns/, JSON.stringify(pattern));
+  }
+  assert.deepEqual(parseConfig({ secretPatterns: ['key-[0-9]+'] }).secretPatterns, ['key-[0-9]+']);
+});
