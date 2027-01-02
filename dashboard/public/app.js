@@ -24,6 +24,7 @@ const LOOKS = { done: 'Done', claimed: 'Claimed', stale: 'Stale', stuck: 'Stuck'
 let board = null;
 let filter = 'All';
 let openTask = null;
+let refreshSeq = 0;
 
 /** Build an element. Text always goes in as text, never as HTML. */
 function h(tag, props = {}, ...children) {
@@ -196,7 +197,11 @@ function renderFeed() {
 
 function renderDrawer() {
   const t = board.tasks.find((task) => task.id === openTask);
-  if (!t) return;
+  if (!t) {
+    openTask = null;
+    $('drawer').close();
+    return;
+  }
   const facts = [
     t.state === 'claimed' && ['Held by', t.holderAs],
     t.state === 'done' && ['Finished by', t.doneByName],
@@ -277,14 +282,17 @@ function render() {
 
 async function refresh() {
   if (document.hidden) return;
+  const seq = ++refreshSeq; // a slow response must not replace a newer one
   try {
     const res = await fetch(`api/state${demoQuery}`);
     const data = await res.json();
+    if (seq !== refreshSeq) return;
     if (data.error) throw new Error(data.error);
     board = data;
     $('problem').hidden = true;
     render();
   } catch (err) {
+    if (seq !== refreshSeq) return;
     $('problem').textContent = `The board could not be read: ${err.message}.${board ? ' Showing the last good copy.' : ''}`;
     $('problem').hidden = false;
     if (!board) $('updated').textContent = 'Not connected';

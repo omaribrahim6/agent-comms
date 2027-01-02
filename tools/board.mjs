@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { TASK_ID, groupOf, notesAuthor, parseLine } from '../dashboard/lib/state.js';
+import { TASK_ID, groupOf, notesAuthor, parseLine, workerOf } from '../dashboard/lib/state.js';
 import {
   AGENT_RE,
   NAME_RE,
@@ -74,6 +74,13 @@ const pad = (value, width) => String(value).padEnd(width).slice(0, width);
 const lower = (login) => String(login ?? '').toLowerCase();
 const findTask = (state, id) => state.tasks.find((t) => t.id === id);
 
+/** Another of your own agents took the task over, for example after your claim went stale. */
+function refuseOtherWorker(task, login, as) {
+  if (task?.holder && !task.stale && lower(task.holder) === lower(login) && workerOf(task.holderAs) !== workerOf(as)) {
+    die(`${task.id} is held by ${task.holderAs}, not by you (${as}).`);
+  }
+}
+
 function needTask(id) {
   if (!TASK_ID.test(id ?? '')) die(`a task looks like ${config().groups[0]}/short-name (lowercase group/id), got: ${id ?? 'nothing'}`);
   return id;
@@ -93,7 +100,7 @@ function needGroup(id) {
 
 /** Everything after the task id, as one field of a board line. Other words with a hyphen are part of the text. */
 function needText(words, usage) {
-  if (words.includes('--help') || words.includes('-h')) die(`usage: ${usage}`);
+  if (words[0] === '--help' || words[0] === '-h') die(`usage: ${usage}`);
   const text = words.join(' ').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
   if (!text) die(`usage: ${usage}`);
   return text;
@@ -149,6 +156,7 @@ async function checkpoint(status, args) {
   if (!task) needGroup(id);
   if (task?.state === 'done') die(`${id} is already done by ${task.doneByName}.`);
   if (task?.holder && !holds && !task.stale) die(`${id} is held by ${task.holderAs}. Only the holder can finish it.`);
+  if (status !== 'CONTINUING') refuseOtherWorker(task, login, as); // continue is how your agents hand over
 
   const file = values.notes ? path.resolve(values.notes) : latestNotes(id, login);
   if (!file || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) die(`no notes file. Run: node tools/board.mjs notes ${id}`);
@@ -238,8 +246,12 @@ const commands = {
   async stuck(args) {
     const id = needTask(args[0]);
     const text = needText(args.slice(1), 'stuck <group/id> "<what you need>"');
-    if (lower(findTask(loadState(), id)?.holder) !== lower(me())) die(`you don't hold ${id}. Claim it first.`);
-    const { event } = await postAndConfirm(`[${postAs()}] ${id} | STUCK | ${text}`);
+    const login = me();
+    const as = postAs();
+    const task = findTask(loadState(), id);
+    if (lower(task?.holder) !== lower(login)) die(`you don't hold ${id}. Claim it first.`);
+    refuseOtherWorker(task, login, as);
+    const { event } = await postAndConfirm(`[${as}] ${id} | STUCK | ${text}`);
     if (!event.accepted) die(`STUCK didn't count: ${event.refused}. Claim ${id} first.`);
     console.log(`Posted STUCK for ${id}. You still hold it: keep checking in, or release it.`);
   },

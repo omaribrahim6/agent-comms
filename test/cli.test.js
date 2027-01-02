@@ -215,6 +215,21 @@ test('a stale claim can be taken over', () => {
   ok('robin', 'board', ['claim', 'docs/old']);
 });
 
+test('a worker that lost its stale claim is refused before anything is pushed or posted', () => {
+  const id = 'docs/displaced';
+  ok('alex', 'board', ['claim', id, '--worker', '1'], { ...claude, FAKE_MINUTES_AGO: '50' });
+  ok('alex', 'board', ['claim', id, '--worker', '2'], claude);
+  fillNotes('alex', id, 'none', claude);
+  const remote = () => git(dir, '--git-dir=remote.git', 'rev-parse', 'main');
+  const before = [db().length, remote()];
+  for (const args of [['release', id], ['done', id], ['stuck', id, 'help']]) {
+    refused(/held by Alex's Claude #2/, 'alex', 'board', [...args, '--worker', '1'], claude);
+    assert.deepEqual([db().length, remote()], before, args[0]);
+  }
+  ok('alex', 'board', ['stuck', id, 'help', '--worker', '2'], claude);
+  ok('alex', 'board', ['release', id, '--worker', '2'], claude);
+});
+
 test('wait hears that a claim was taken over, and not what happens to the task after that', () => {
   const wait = () => run('alex', 'board', ['wait', '--timeout', '1'], claude);
   ok('alex', 'board', ['claim', 'docs/taken'], { ...claude, FAKE_MINUTES_AGO: '50' });
@@ -396,8 +411,8 @@ test('a command with an option or a task it does not take does nothing', () => {
   ok('alex', 'board', ['claim', 'docs/args'], claude);
   fillNotes('alex', 'docs/args', 'none', claude);
   for (const flag of ['--help', '-h']) refused(/usage: stuck/, 'alex', 'board', ['stuck', 'docs/args', flag], claude);
-  ok('alex', 'board', ['stuck', 'docs/args', 'the', '--dry-run', 'flag', 'of', 're-deploy', 'exits', '-1'], claude);
-  assert.match(lines().at(-1), /\| STUCK \| the --dry-run flag of re-deploy exits -1$/);
+  ok('alex', 'board', ['stuck', 'docs/args', 'the', '--help', 'and', '-h', 'flags', 'exit', '-1'], claude);
+  assert.match(lines().at(-1), /\| STUCK \| the --help and -h flags exit -1$/);
   ok('alex', 'board', ['done', 'docs/args'], claude);
   for (const flag of ['--help', '-h']) refused(/usage: reverse/, 'alex', 'board', ['reverse', 'docs/args', flag], claude);
   assert.match(lines().at(-1), /docs\/args \| DONE/);
@@ -468,6 +483,50 @@ test('a hook that leaves posts out says how to read them', () => {
     const [, count] = /\(3 older posts not shown: node tools\/board\.mjs read -n (\d+)\)/.exec(out);
     assert.ok(ok('alex', 'board', ['read', '-n', count], claude).includes(`${name} 0.`));
   }
+});
+
+// Codex sets CODEX_* for the commands it runs but not for hooks, so these run as .codex/hooks.json says, without them.
+const codex = { CODEX_THREAD_ID: 't1' };
+function codexHook(event, env) {
+  const { command } = JSON.parse(fs.readFileSync(path.join(REPO, '.codex', 'hooks.json'), 'utf8')).hooks[event][0].hooks[0];
+  const [, tool, args] = /\/tools\/(hooks\/[\w-]+)\.mjs"(.*)$/.exec(command);
+  return run('alex', tool, args.split(' ').filter(Boolean), env).out;
+}
+
+test('the Codex hooks know they run in Codex, and use the label saved with init', () => {
+  const start = codexHook('SessionStart');
+  assert.match(start, /\d+ done, \d+ claimed, \d+ open\./);
+  assert.match(start, /You post as \[Alex's Codex\]/);
+  ok('alex', 'board', ['init', '--as', "Alex's Sol"], codex);
+  assert.match(codexHook('SessionStart'), /You post as \[Alex's Sol\]/);
+  assert.match(codexHook('SessionStart', { BOARD_AGENT: 'Qwen' }), /You post as \[Alex's Qwen\]/);
+});
+
+test('session start still shows the board when the agent is unknown', () => {
+  ok('alex', 'board', ['unread']);
+  ok('robin', 'board', ['stuck', 'docs/old', 'news for anyone']);
+  const { out } = run('alex', 'hooks/session-start', []);
+  assert.match(out, /\d+ done, \d+ claimed, \d+ open\./);
+  assert.match(out, /You post as: agent unknown, run node tools\/board\.mjs init --as "Alex's <your agent or model>"/);
+  assert.match(out, /Your claims: Alex's Claude on infra\/keys/);
+  assert.match(out, /news for anyone/);
+});
+
+test('Claude and Codex in the same clone each see every new post once', () => {
+  for (const env of [claude, codex]) ok('alex', 'board', ['unread'], env);
+  ok('robin', 'board', ['stuck', 'docs/old', 'news for both']);
+  assert.match(run('alex', 'hooks/prompt', [], claude).out, /news for both/);
+  assert.match(codexHook('UserPromptSubmit'), /news for both/);
+  for (const env of [claude, codex]) assert.match(ok('alex', 'board', ['unread'], env), /Nothing new/);
+
+  // A new agent seeds from the legacy cursor instead of replaying already-read posts.
+  ok('alex', 'board', ['unread']);
+  assert.match(ok('alex', 'board', ['unread'], { GEMINI_CLI: '1' }), /Nothing new/);
+
+  // Normal CLI commands never strip --agent from free text or swallow bad --agent in wait.
+  ok('robin', 'board', ['stuck', 'docs/old', 'pass', '--agent', 'bogus', 'here']);
+  assert.match(lines().at(-1), /pass --agent bogus here$/);
+  refused(/Unknown option/, 'alex', 'board', ['wait', '--agent', 'bogus'], claude);
 });
 
 test('reclaiming a task in the same minute starts fresh notes', () => {
